@@ -217,6 +217,37 @@ void autonomous(void) {
 void calibrate() {
   imu.calibrate();
 }
+
+// Toggle colors in the order they pass the AI Vision sensor when the toggle
+// spins forward, by colordesc id (1 = red, 2 = blue, 3 = yellow). The game
+// manual doesn't say which way they go, so check on the field: if the
+// controller shows "CHECK ORDER" after a B press, swap the last two numbers.
+int toggleOrder[3] = {1, 2, 3};
+const char *toggleNames[4] = {"NONE", "RED", "BLUE", "YELLOW"};
+
+// Returns the id of the biggest toggle color the AI Vision sensor sees, or 0 for none.
+int seenToggleColor() {
+  toggleVision.takeSnapshot(aivision::ALL_COLORS);
+  int bestId = 0;
+  int bestArea = 1000; // ignore small specks of color
+  for (int i = 0; i < toggleVision.objectCount; i++) {
+    if (toggleVision.objects[i].area > bestArea) {
+      bestArea = toggleVision.objects[i].area;
+      bestId = toggleVision.objects[i].id;
+    }
+  }
+  return bestId;
+}
+
+// Returns the color the toggle should show after one forward step.
+int nextToggleColor(int color) {
+  for (int i = 0; i < 3; i++) {
+    if (toggleOrder[i] == color) {
+      return toggleOrder[(i + 1) % 3];
+    }
+  }
+  return 0;
+}
 void usercontrol(void) {
   // User control code here, inside the loop
   bool motorState = false;
@@ -227,11 +258,12 @@ void usercontrol(void) {
 
   toggle.setMaxTorque(100, vex::percent);
 
-  // B toggle: spin until the optical sensor sees a different color
-  toggleColor.setLight(ledState::on);
+  // B toggle: spin until the AI Vision sensor sees the next color
   bool lastB = false;
   bool toggling = false;
-  uint32_t startColor = 0;
+  int startColor = 0;
+  int expectedColor = 0;
+  int newColor = 0;
   int changedCount = 0;
   int toggleTime = 0;
 
@@ -260,10 +292,19 @@ void usercontrol(void) {
     // Start a color toggle once per B press
     bool currentB = master.ButtonB.pressing();
     if (currentB && !lastB && !toggling) {
-      startColor = toggleColor.color();
-      changedCount = 0;
-      toggleTime = 0;
-      toggling = true;
+      startColor = seenToggleColor();
+      if (startColor == 0) {
+        // No toggle in view, so there's no color to move away from
+        master.Screen.clearLine(3);
+        master.Screen.setCursor(3, 1);
+        master.Screen.print("NO TOGGLE SEEN");
+      } else {
+        expectedColor = nextToggleColor(startColor);
+        newColor = 0;
+        changedCount = 0;
+        toggleTime = 0;
+        toggling = true;
+      }
     }
     lastB = currentB;
 
@@ -274,9 +315,11 @@ void usercontrol(void) {
       toggle.spin(vex::forward, 20, vex::percent);
       toggle.spin(vex::forward, 100, volt);
     }else if (toggling){
-      // Require 3 readings in a row so passing between colors doesn't stop it early
-      if ((uint32_t)toggleColor.color() != startColor) {
-        changedCount++;
+      // Require 3 readings in a row of the same new color so passing an edge doesn't stop it early
+      int seen = seenToggleColor();
+      if (seen != 0 && seen != startColor) {
+        changedCount = (seen == newColor) ? changedCount + 1 : 1;
+        newColor = seen;
       } else {
         changedCount = 0;
       }
@@ -286,6 +329,17 @@ void usercontrol(void) {
       if (changedCount >= 3 || toggleTime >= 2000) {
         toggling = false;
         toggle.spin(fwd,0,pct);
+
+        // Show where it landed, and flag it if toggleOrder is backwards
+        master.Screen.clearLine(3);
+        master.Screen.setCursor(3, 1);
+        if (changedCount < 3) {
+          master.Screen.print("TOGGLE TIMED OUT");
+        } else if (newColor != expectedColor) {
+          master.Screen.print("%s CHECK ORDER", toggleNames[newColor]);
+        } else {
+          master.Screen.print("TOGGLE %s", toggleNames[newColor]);
+        }
       } else {
         toggle.spin(vex::forward, 100, volt);
       }

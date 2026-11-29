@@ -25,11 +25,15 @@ vex::motor claw = motor(PORT11, ratio6_1, false);
 
 vex::motor toggle = motor(PORT4,ratio6_1, false);
 vex::controller master = controller();
-vex::pneumatics claw = vex::pneumatics(Brain.ThreeWirePort.A);
 
 vex::inertial imu = inertial(PORT20);
 
-vex::optical toggleColor = vex::optical(vex::PORT19);
+// AI Vision colors for the field toggles: (id, red, green, blue, hue range, saturation range).
+// These are starting values, tune them with the AI Vision Utility on the real field.
+vex::aivision::colordesc TOGGLE_RED(1, 207, 19, 25, 10, 0.2);
+vex::aivision::colordesc TOGGLE_BLUE(2, 20, 70, 180, 10, 0.2);
+vex::aivision::colordesc TOGGLE_YELLOW(3, 230, 200, 30, 10, 0.2);
+vex::aivision toggleVision =vex::aivision(PORT5, TOGGLE_RED, TOGGLE_BLUE, TOGGLE_YELLOW);
 void vexcodeInit( void ) {
   // nothing to initialize
 }

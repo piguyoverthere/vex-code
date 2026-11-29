@@ -21,6 +21,9 @@ extern motor claw;
 extern rotation clawRot;
 extern rotation elevatorHeight;
 extern inertial imu;
-extern optical toggleColor;
+extern aivision::colordesc TOGGLE_RED;
+extern aivision::colordesc TOGGLE_BLUE;
+extern aivision::colordesc TOGGLE_YELLOW;
+extern aivision toggleVision;
 
 void vexcodeInit( void );
