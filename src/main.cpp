@@ -214,63 +214,6 @@ void autonomous(void) {
 /*                                                                           */
 /*  You must modify the code to add your own robot specific commands here.   */
 /*---------------------------------------------------------------------------*/
-void debug() {
-  //test all motors
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("FR motor");
-  FRmotor.spin(fwd,100,volt);
-  wait(1000,msec);
-  FRmotor.stop();
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("FL motor");
-  FLmotor.spin(fwd,100,volt);
-  wait(1000,msec);
-  FLmotor.stop();
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("BR motor");
-  BRmotor.spin(fwd,100,volt);
-  wait(1000,msec);
-  BRmotor.stop();
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("BL motor");
-  BLmotor.spin(fwd,100,volt);
-  wait(1000,msec);
-  BLmotor.stop();
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("Toggle motor");
-  toggle.spin(fwd,100,volt);
-  wait(1000,msec);
-  toggle.stop();
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("EL motor");
-  elevatorL.spin(fwd,100,volt);
-  wait(1000,msec);
-  elevatorL.stop();
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("ER motor");
-  elevatorR.spin(fwd,100,volt);
-  wait(1000,msec);
-  elevatorR.stop();
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("Pneum");
-  claw.set(true);
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("Pneum O");
-  wait(1000,msec);
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1,1);
-  Brain.Screen.print("Pneum C");
-  claw.set(false);
-  }
 void calibrate() {
   imu.calibrate();
 }
@@ -280,7 +223,6 @@ void usercontrol(void) {
   bool lastL1 = false;
 
   // Register button callbacks once, before the loop
-  master.ButtonLeft.pressed(debug);
   master.ButtonX.pressed(calibrate);
 
   toggle.setMaxTorque(100, vex::percent);

@@ -1,5 +1,5 @@
 #include "vex.h"
-
+bool motorState = false;
 /**
  * Resets the constants for auton movement.
  * Modify these to change the default behavior of functions like
@@ -36,6 +36,14 @@ void odom_constants(){
   chassis.drive_min_voltage = 0;
 }
 
+void THEREALCLAWTOGGLE() {
+  motorState = !motorState;
+  if (motorState) {
+    claw.spin(fwd, 100, pct);
+  } else if (!motorState) {
+      claw.spin(reverse, 100, pct);
+  }
+}
 void threepins() {
   default_constants();
   chassis.set_coordinates(0, 0, 0);
@@ -53,9 +61,9 @@ void threepins() {
   chassis.drive_distance(13);
   // to pin
 
-  claw.set(false);
+  //claw.set(false);
   wait(500, msec);
-  claw.set(true);
+  //claw.set(true);
   // claw
 
   elevator.spin(fwd,-100,pct);
@@ -66,7 +74,7 @@ void threepins() {
   //turn
 
   elevator.spin(fwd,50,pct);
-  claw.set(false);
+  //claw.set(false);
   // auto align to deposit
 
   chassis.drive_distance(-7);

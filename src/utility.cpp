@@ -4,7 +4,4 @@ bool clawState;
 void clawToggle() {
 
 }
-void elevatorToggle() {
-}
-void toggleT() {
-}
+
