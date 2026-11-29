@@ -17,9 +17,10 @@ extern controller master;
 extern motor elevatorR;
 extern motor elevatorL;
 extern motor_group elevator;
-extern pneumatics claw;
+extern motor claw;
 extern rotation clawRot;
 extern rotation elevatorHeight;
 extern inertial imu;
+extern optical toggleColor;
 
 void vexcodeInit( void );

@@ -20,6 +20,7 @@ vex::motor BRmotor = motor(PORT2,ratio6_1, false);
 vex::motor elevatorL = motor(PORT9,ratio6_1,false);
 vex::motor elevatorR = motor(PORT3,ratio6_1,true);
 vex::motor_group elevator = vex::motor_group(elevatorL, elevatorR);
+vex::motor claw = motor(PORT11, ratio6_1, false);
 
 
 vex::motor toggle = motor(PORT4,ratio6_1, false);
@@ -27,6 +28,8 @@ vex::controller master = controller();
 vex::pneumatics claw = vex::pneumatics(Brain.ThreeWirePort.A);
 
 vex::inertial imu = inertial(PORT20);
+
+vex::optical toggleColor = vex::optical(vex::PORT19);
 void vexcodeInit( void ) {
   // nothing to initialize
 }

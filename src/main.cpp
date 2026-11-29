@@ -276,7 +276,7 @@ void calibrate() {
 }
 void usercontrol(void) {
   // User control code here, inside the loop
-  bool pneumaticState = false;
+  bool motorState = false;
   bool lastL1 = false;
 
   // Register button callbacks once, before the loop
@@ -284,6 +284,14 @@ void usercontrol(void) {
   master.ButtonX.pressed(calibrate);
 
   toggle.setMaxTorque(100, vex::percent);
+
+  // B toggle: spin until the optical sensor sees a different color
+  toggleColor.setLight(ledState::on);
+  bool lastB = false;
+  bool toggling = false;
+  uint32_t startColor = 0;
+  int changedCount = 0;
+  int toggleTime = 0;
 
   while (1) {
     // This is the main execution loop for the user control program.
@@ -297,19 +305,48 @@ void usercontrol(void) {
     // Toggle once per press, without pausing the rest of the loop
     bool currentL1 = master.ButtonL1.pressing();
     if (currentL1 && !lastL1) {
-      pneumaticState = !pneumaticState;
-      claw.set(pneumaticState);
+      motorState = !motorState;
+      if (motorState) {
+        claw.spin(fwd, 100, pct);
+      } else if (!motorState) {
+        claw.spin(reverse, 100, pct);
+      }
     }
     lastL1 = currentL1;
 
 
+    // Start a color toggle once per B press
+    bool currentB = master.ButtonB.pressing();
+    if (currentB && !lastB && !toggling) {
+      startColor = toggleColor.color();
+      changedCount = 0;
+      toggleTime = 0;
+      toggling = true;
+    }
+    lastB = currentB;
+
     if (master.ButtonY.pressing()){
+      // Manual control cancels a B toggle in progress
+      toggling = false;
       // Full voltage gives the toggle maximum power instead of velocity control
       toggle.spin(vex::forward, 20, vex::percent);
       toggle.spin(vex::forward, 100, volt);
-    } else if (master.ButtonB.pressing()){
-      toggle.spin(vex::reverse, 20, vex::percent);
-      toggle.spin(vex::reverse, 100, volt);
+    }else if (toggling){
+      // Require 3 readings in a row so passing between colors doesn't stop it early
+      if ((uint32_t)toggleColor.color() != startColor) {
+        changedCount++;
+      } else {
+        changedCount = 0;
+      }
+      toggleTime += 20;
+
+      // Stop on the next color, or after 2 seconds if it never sees one
+      if (changedCount >= 3 || toggleTime >= 2000) {
+        toggling = false;
+        toggle.spin(fwd,0,pct);
+      } else {
+        toggle.spin(vex::forward, 100, volt);
+      }
     }else{
       toggle.spin(fwd,0,pct);
     }
