@@ -219,17 +219,17 @@ void calibrate() {
 }
 
 // Toggle colors in the order they pass the AI Vision sensor when the toggle
-// spins forward, by colordesc id (1 = red, 2 = blue, 3 = yellow). The game
+// spins forward, by colordesc id. The game
 // manual doesn't say which way they go, so check on the field: if the
 // controller shows "CHECK ORDER" after a B press, swap the last two numbers.
 int toggleOrder[3] = {1, 2, 3};
-const char *toggleNames[4] = {"NONE", "RED", "BLUE", "YELLOW"};
+const char *toggleNames[4] = {"NONE", "YELLOW", "BLUE", "RED"};
 
 // Returns the id of the biggest toggle color the AI Vision sensor sees, or 0 for none.
 int seenToggleColor() {
   toggleVision.takeSnapshot(aivision::ALL_COLORS);
   int bestId = 0;
-  int bestArea = 1000; // ignore small specks of color
+  int bestArea = 300; // ignore small specks of color
   for (int i = 0; i < toggleVision.objectCount; i++) {
     if (toggleVision.objects[i].area > bestArea) {
       bestArea = toggleVision.objects[i].area;
@@ -259,13 +259,36 @@ void usercontrol(void) {
   toggle.setMaxTorque(100, vex::percent);
 
   // B toggle: spin until the AI Vision sensor sees the next color
-  bool lastB = false;
+  // B only counts again after it has been fully let go for B_RELEASE_MS. A held button
+  // can blink off for a moment, which looked like a second press and spun an extra color.
+  const int B_RELEASE_MS = 100;
+  int bReleasedMs = B_RELEASE_MS;
+  bool bArmed = true;
   bool toggling = false;
   int startColor = 0;
   int expectedColor = 0;
   int newColor = 0;
   int changedCount = 0;
   int toggleTime = 0;
+  // How long the toggle keeps spinning after it sees the new color, so it seats fully.
+  // Raise this if it still stops short, lower it if it overshoots to the color after.
+  const int TOGGLE_EXTRA_MS = 0; // 0 = stop the moment the new color is confirmed
+  int landedTime = -1; // -1 = new color not seen yet, otherwise ms spun since it was seen
+  // How hard the robot backs up while B is toggling (volts, out of 12).
+  const float TOGGLE_BACKUP_VOLTS = 3;
+  // Toggle speed for B, in percent. At full speed the blue cartridge turns past a whole
+  // face faster than the camera updates, so it skips a color. Max torque stays at 100%,
+  // so the motor still pushes as hard as it can to hold this speed.
+  const int TOGGLE_SPEED_PCT = 35;
+  // How many camera readings in a row of the new color before stopping.
+  const int TOGGLE_CONFIRM_READS = 2;
+  // After stopping on the new color, turn back this many motor degrees to undo the
+  // small overshoot. 0 turns it off. Raise if it still goes too far, lower if it goes back too far.
+  const double TOGGLE_BACK_DEG = 15;
+  bool turningBack = false;
+  // Counts every toggle B has started. Shown on the controller as #N: if one press
+  // makes it jump by 2, B is being read twice; if by 1, the toggle is overshooting.
+  int toggleStarts = 0;
 
   while (1) {
     // This is the main execution loop for the user control program.
@@ -289,62 +312,104 @@ void usercontrol(void) {
     lastL1 = currentL1;
 
 
-    // Start a color toggle once per B press
+    // Start a color toggle once per B press. Holding B does nothing extra; it has to be
+    // released for B_RELEASE_MS before another press starts a new toggle.
     bool currentB = master.ButtonB.pressing();
-    if (currentB && !lastB && !toggling) {
+    if (currentB) {
+      bReleasedMs = 0;
+    } else if (bReleasedMs < B_RELEASE_MS) {
+      bReleasedMs += 20;
+    }
+    if (!currentB && bReleasedMs >= B_RELEASE_MS) {
+      bArmed = true;
+    }
+    if (currentB && bArmed && !toggling) {
+      bArmed = false;
       startColor = seenToggleColor();
       if (startColor == 0) {
         // No toggle in view, so there's no color to move away from
+        // Show what the sensor did see: n = objects found, then the biggest one's id and area.
+        // n=0 means no color matched at all; a small area means it's under the 300 minimum.
         master.Screen.clearLine(3);
         master.Screen.setCursor(3, 1);
-        master.Screen.print("NO TOGGLE SEEN");
+        if (toggleVision.objectCount > 0) {
+          master.Screen.print("NONE n%d id%d a%d", (int)toggleVision.objectCount,
+                              (int)toggleVision.objects[0].id, (int)toggleVision.objects[0].area);
+        } else if (!toggleVision.installed()) {
+          master.Screen.print("AI VISION NOT FOUND");
+        } else {
+          master.Screen.print("NO TOGGLE SEEN n0");
+        }
       } else {
         expectedColor = nextToggleColor(startColor);
         newColor = 0;
         changedCount = 0;
         toggleTime = 0;
+        landedTime = -1;
+        turningBack = false;
+        toggleStarts++;
         toggling = true;
       }
     }
-    lastB = currentB;
 
     if (master.ButtonY.pressing()){
       // Manual control cancels a B toggle in progress
       toggling = false;
+      turningBack = false;
       // Full voltage gives the toggle maximum power instead of velocity control
       toggle.spin(vex::forward, 20, vex::percent);
       toggle.spin(vex::forward, 100, volt);
     }else if (toggling){
-      // Require 3 readings in a row of the same new color so passing an edge doesn't stop it early
-      int seen = seenToggleColor();
-      if (seen != 0 && seen != startColor) {
-        changedCount = (seen == newColor) ? changedCount + 1 : 1;
-        newColor = seen;
+      // Require a few readings in a row of the same new color so passing an edge doesn't stop it early
+      if (landedTime < 0) {
+        int seen = seenToggleColor();
+        if (seen != 0 && seen != startColor) {
+          changedCount = (seen == newColor) ? changedCount + 1 : 1;
+          newColor = seen;
+        } else {
+          changedCount = 0;
+        }
+        if (changedCount >= TOGGLE_CONFIRM_READS) {
+          landedTime = 0; // new color confirmed, start the extra spin
+        }
       } else {
-        changedCount = 0;
+        landedTime += 20;
       }
       toggleTime += 20;
 
-      // Stop on the next color, or after 2 seconds if it never sees one
-      if (changedCount >= 3 || toggleTime >= 2000) {
+      // Stop once the extra spin after the new color is done, or after 2 seconds if it never sees one
+      if (landedTime >= TOGGLE_EXTRA_MS || (landedTime < 0 && toggleTime >= 2000)) {
         toggling = false;
-        toggle.spin(fwd,0,pct);
+        toggle.stop(hold); // brake hard so it doesn't coast onto the next face
+        if (landedTime >= 0 && TOGGLE_BACK_DEG > 0) {
+          // Turn back a little to undo the overshoot, then hold there
+          toggle.setStopping(hold);
+          toggle.spinFor(vex::reverse, TOGGLE_BACK_DEG, vex::degrees, TOGGLE_SPEED_PCT, vex::velocityUnits::pct, false);
+          turningBack = true;
+        }
 
         // Show where it landed, and flag it if toggleOrder is backwards
         master.Screen.clearLine(3);
         master.Screen.setCursor(3, 1);
-        if (changedCount < 3) {
-          master.Screen.print("TOGGLE TIMED OUT");
+        if (landedTime < 0) {
+          master.Screen.print("TIMED OUT #%d", toggleStarts);
         } else if (newColor != expectedColor) {
-          master.Screen.print("%s CHECK ORDER", toggleNames[newColor]);
+          master.Screen.print("%s CHK ORDER #%d", toggleNames[newColor], toggleStarts);
         } else {
-          master.Screen.print("TOGGLE %s", toggleNames[newColor]);
+          master.Screen.print("TOGGLE %s #%d", toggleNames[newColor], toggleStarts);
         }
       } else {
-        toggle.spin(vex::forward, 100, volt);
+        // Full torque while backwards see bool toggling
+        toggle.setMaxTorque(100, vex::percent);
+        toggle.spin(vex::forward, TOGGLE_SPEED_PCT, vex::percent);
+      }
+    }else if (turningBack){
+      // Let the turn-back finish before holding
+      if (toggle.isDone()) {
+        turningBack = false;
       }
     }else{
-      toggle.spin(fwd,0,pct);
+      toggle.stop(hold);
     }
 
     if (master.ButtonR1.pressing()){
@@ -357,7 +422,12 @@ void usercontrol(void) {
 
     //Replace this line with chassis.control_tank(); for tank drive 
     //or chassis.control_holonomic(); for holo drive.
-    chassis.control_arcade();
+    if (toggling) {
+      // Back up while the toggle spins; the joysticks take over again when it stops
+      chassis.drive_with_voltage(-TOGGLE_BACKUP_VOLTS, -TOGGLE_BACKUP_VOLTS);
+    } else {
+      chassis.control_arcade();
+    }
 
     wait(20, msec); // Sleep the task for a short amount of time to
                     // prevent wasted resources.

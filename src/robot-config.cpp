@@ -30,10 +30,18 @@ vex::inertial imu = inertial(PORT20);
 
 // AI Vision colors for the field toggles: (id, red, green, blue, hue range, saturation range).
 // These are starting values, tune them with the AI Vision Utility on the real field.
-vex::aivision::colordesc TOGGLE_RED(1, 207, 19, 25, 10, 0.2);
-vex::aivision::colordesc TOGGLE_BLUE(2, 20, 70, 180, 10, 0.2);
-vex::aivision::colordesc TOGGLE_YELLOW(3, 230, 200, 30, 10, 0.2);
+// The ranges are wide on purpose so the sensor finds something; narrow them after tuning.
+vex::aivision::colordesc TOGGLE_RED(3, 207, 19, 25, 25, 0.5);
+vex::aivision::colordesc TOGGLE_BLUE(2, 20, 70, 180, 25, 0.5);
+vex::aivision::colordesc TOGGLE_YELLOW(1, 230, 200, 30, 25, 0.5);
 vex::aivision toggleVision =vex::aivision(PORT5, TOGGLE_RED, TOGGLE_BLUE, TOGGLE_YELLOW);
 void vexcodeInit( void ) {
-  // nothing to initialize
+  // The colors passed to the constructor are sent before the sensor has
+  // finished starting up, so send them again now that the program is running.
+  wait(500, msec);
+  toggleVision.modelDetection(false);
+  toggleVision.colorDetection(true);
+  toggleVision.set(TOGGLE_RED);
+  toggleVision.set(TOGGLE_BLUE);
+  toggleVision.set(TOGGLE_YELLOW);
 }
