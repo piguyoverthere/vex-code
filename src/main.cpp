@@ -124,7 +124,7 @@ void pre_auton() {
 
   while(!auto_started){
     Brain.Screen.clearScreen();
-    Brain.Screen.printAt(5, 20, "Liver v1.23");
+    Brain.Screen.printAt(5, 20, "Liver v1.24");
     Brain.Screen.printAt(5, 30, "#P TEST VERSION by github/piguyoverthere");
     Brain.Screen.printAt(5, 40, "Battery Percentage:");
     Brain.Screen.printAt(5, 60, "%d", Brain.Battery.capacity());
@@ -258,36 +258,45 @@ void usercontrol(void) {
 
   toggle.setMaxTorque(100, vex::percent);
 
-  // B toggle: spin until the AI Vision sensor sees the next color
+  // B toggle: the robot knows the color order, so it predicts which color comes next
+  // (the target), spins to it, and if it goes past the target it turns back to it.
   // B only counts again after it has been fully let go for B_RELEASE_MS. A held button
   // can blink off for a moment, which looked like a second press and spun an extra color.
   const int B_RELEASE_MS = 100;
   int bReleasedMs = B_RELEASE_MS;
   bool bArmed = true;
   bool toggling = false;
-  int startColor = 0;
-  int expectedColor = 0;
-  int newColor = 0;
-  int changedCount = 0;
+  int startColor = 0;   // color showing when B was pressed
+  int targetColor = 0;  // color it should land on (the next one in toggleOrder)
+  int pastColor = 0;    // color after the target; seeing it means it overshot
+  int stableColor = 0;  // last color seen TOGGLE_CONFIRM_READS times in a row
+  int readColor = 0;    // raw color from the last camera reading
+  int readCount = 0;    // how many readings in a row readColor has shown up
+  int toggleDir = 1;    // 1 = forward, -1 = backward, 0 = holding on the target
+  int lastDir = 1;      // direction before the last change, to count reversals
+  int reversals = 0;    // how many times it has had to change direction
+  bool reachedTarget = false; // true once the target or the color past it has been seen
+  int settledMs = 0;    // how long it has held still on the target
   int toggleTime = 0;
-  // How long the toggle keeps spinning after it sees the new color, so it seats fully.
-  // Raise this if it still stops short, lower it if it overshoots to the color after.
-  const int TOGGLE_EXTRA_MS = 0; // 0 = stop the moment the new color is confirmed
-  int landedTime = -1; // -1 = new color not seen yet, otherwise ms spun since it was seen
+  // Not used by the self-correcting toggle; kept in case it's needed later.
+  const int TOGGLE_EXTRA_MS = 0;
+  (void)TOGGLE_EXTRA_MS;
   // How hard the robot backs up while B is toggling (volts, out of 12).
   const float TOGGLE_BACKUP_VOLTS = 3;
-  // Toggle speed for B, in percent. At full speed the blue cartridge turns past a whole
-  // face faster than the camera updates, so it skips a color. Max torque stays at 100%,
+  // Speed for the first spin toward the target, in percent. Max torque stays at 100%,
   // so the motor still pushes as hard as it can to hold this speed.
   const int TOGGLE_SPEED_PCT = 35;
-  // How many camera readings in a row of the new color before stopping.
+  // Slower speed for correcting after an overshoot, so it doesn't overshoot again.
+  const int TOGGLE_CORRECT_PCT = 15;
+  // How many camera readings in a row of a color before believing it.
   const int TOGGLE_CONFIRM_READS = 2;
-  // After stopping on the new color, turn back this many motor degrees to undo the
-  // small overshoot. 0 turns it off. Raise if it still goes too far, lower if it goes back too far.
-  const double TOGGLE_BACK_DEG = 15;
-  bool turningBack = false;
-  // Counts every toggle B has started. Shown on the controller as #N: if one press
-  // makes it jump by 2, B is being read twice; if by 1, the toggle is overshooting.
+  // How long the toggle must stay on the target before B is finished.
+  const int TOGGLE_SETTLE_MS = 200;
+  // Gives up after this long, or after this many direction changes (that usually
+  // means toggleOrder is backwards, so it keeps chasing the wrong way).
+  const int TOGGLE_TIMEOUT_MS = 3000;
+  const int TOGGLE_MAX_REVERSALS = 4;
+  // Counts every toggle B has started, shown on the controller as #N.
   int toggleStarts = 0;
 
   while (1) {
@@ -341,12 +350,18 @@ void usercontrol(void) {
           master.Screen.print("NO TOGGLE SEEN n0");
         }
       } else {
-        expectedColor = nextToggleColor(startColor);
-        newColor = 0;
-        changedCount = 0;
+        // Predict where it should land from the known order
+        targetColor = nextToggleColor(startColor);
+        pastColor = nextToggleColor(targetColor);
+        stableColor = startColor;
+        readColor = startColor;
+        readCount = TOGGLE_CONFIRM_READS;
+        toggleDir = 1;
+        lastDir = 1;
+        reversals = 0;
+        reachedTarget = false;
+        settledMs = 0;
         toggleTime = 0;
-        landedTime = -1;
-        turningBack = false;
         toggleStarts++;
         toggling = true;
       }
@@ -355,58 +370,74 @@ void usercontrol(void) {
     if (master.ButtonY.pressing()){
       // Manual control cancels a B toggle in progress
       toggling = false;
-      turningBack = false;
       // Full voltage gives the toggle maximum power instead of velocity control
       toggle.spin(vex::forward, 20, vex::percent);
       toggle.spin(vex::forward, 100, volt);
     }else if (toggling){
-      // Require a few readings in a row of the same new color so passing an edge doesn't stop it early
-      if (landedTime < 0) {
-        int seen = seenToggleColor();
-        if (seen != 0 && seen != startColor) {
-          changedCount = (seen == newColor) ? changedCount + 1 : 1;
-          newColor = seen;
-        } else {
-          changedCount = 0;
-        }
-        if (changedCount >= TOGGLE_CONFIRM_READS) {
-          landedTime = 0; // new color confirmed, start the extra spin
-        }
+      // Only believe a color after a few readings in a row, so passing an edge doesn't fool it
+      int seen = seenToggleColor();
+      if (seen != 0 && seen == readColor) {
+        readCount++;
       } else {
-        landedTime += 20;
+        readColor = seen;
+        readCount = 1;
+      }
+      if (readColor != 0 && readCount >= TOGGLE_CONFIRM_READS) {
+        stableColor = readColor;
+      }
+
+      // Decide which way to turn from the color it's on
+      if (stableColor == targetColor) {
+        toggleDir = 0;          // on the target: stop and hold
+        reachedTarget = true;
+      } else if (stableColor == pastColor) {
+        toggleDir = -1;         // overshot past the target: turn back
+        reachedTarget = true;
+      } else if (stableColor == startColor) {
+        toggleDir = 1;          // not there yet, or fell back: keep going forward
+      }
+
+      // Count direction changes, so it can give up if it keeps chasing back and forth
+      if (toggleDir != 0) {
+        if (toggleDir != lastDir) {
+          reversals++;
+        }
+        lastDir = toggleDir;
+      }
+
+      // Drive the motor: full speed for the first approach, slow once it's correcting
+      toggle.setMaxTorque(100, vex::percent);
+      int speed = reachedTarget ? TOGGLE_CORRECT_PCT : TOGGLE_SPEED_PCT;
+      if (toggleDir == 1) {
+        toggle.spin(vex::forward, speed, vex::percent);
+        settledMs = 0;
+      } else if (toggleDir == -1) {
+        toggle.spin(vex::reverse, speed, vex::percent);
+        settledMs = 0;
+      } else {
+        toggle.stop(hold);
+        settledMs += 20;
       }
       toggleTime += 20;
 
-      // Stop once the extra spin after the new color is done, or after 2 seconds if it never sees one
-      if (landedTime >= TOGGLE_EXTRA_MS || (landedTime < 0 && toggleTime >= 2000)) {
+      // Finish once it has stayed on the target, or give up
+      bool settled = settledMs >= TOGGLE_SETTLE_MS;
+      bool timedOut = toggleTime >= TOGGLE_TIMEOUT_MS;
+      bool tooManyReversals = reversals > TOGGLE_MAX_REVERSALS;
+      if (settled || timedOut || tooManyReversals) {
         toggling = false;
-        toggle.stop(hold); // brake hard so it doesn't coast onto the next face
-        if (landedTime >= 0 && TOGGLE_BACK_DEG > 0) {
-          // Turn back a little to undo the overshoot, then hold there
-          toggle.setStopping(hold);
-          toggle.spinFor(vex::reverse, TOGGLE_BACK_DEG, vex::degrees, TOGGLE_SPEED_PCT, vex::velocityUnits::pct, false);
-          turningBack = true;
-        }
+        toggle.stop(hold);
 
-        // Show where it landed, and flag it if toggleOrder is backwards
         master.Screen.clearLine(3);
         master.Screen.setCursor(3, 1);
-        if (landedTime < 0) {
-          master.Screen.print("TIMED OUT #%d", toggleStarts);
-        } else if (newColor != expectedColor) {
-          master.Screen.print("%s CHK ORDER #%d", toggleNames[newColor], toggleStarts);
+        if (settled) {
+          master.Screen.print("TOGGLE %s #%d", toggleNames[targetColor], toggleStarts);
+        } else if (tooManyReversals) {
+          // Kept going back and forth: toggleOrder is probably backwards
+          master.Screen.print("CHECK ORDER #%d", toggleStarts);
         } else {
-          master.Screen.print("TOGGLE %s #%d", toggleNames[newColor], toggleStarts);
+          master.Screen.print("TIMED OUT %s #%d", toggleNames[stableColor], toggleStarts);
         }
-      } else {
-        // Full torque while backwards see bool toggling
-        toggle.setMaxTorque(100, vex::percent);
-        toggle.spin(vex::forward, TOGGLE_SPEED_PCT, vex::percent);
-      }
-    }else if (turningBack){
-      // Let the turn-back finish before holding
-      if (toggle.isDone()) {
-        turningBack = false;
       }
     }else{
       toggle.stop(hold);
